@@ -1,0 +1,1147 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>AIGC Workflow | Racing Shoe Exploration</title>
+
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+        "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+      }
+    }
+  </script>
+
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;800;900&family=Noto+Sans+SC:wght@300;400;700;900&display=swap');
+
+    :root {
+      --app-bg: #f0f2f5;
+      --slide-bg: rgba(255, 255, 255, 0.85);
+      --slide-border: rgba(255, 255, 255, 0.6);
+      
+      --accent: #FF4D00; 
+      --green: #00CC66;
+      --text-main: #1d1d1f;
+      --locked-color: #ff4d4f;
+      
+      --glass-blur: 50px;
+      --slide-shadow: 0 40px 100px -20px rgba(0,0,0,0.15);
+      --slide-base-w: 1600px;
+      --slide-base-h: 900px;
+      --scale: 1;
+
+      --font-stack: "Inter", "Noto Sans SC", "Helvetica Neue", sans-serif;
+    }
+
+    * { box-sizing: border-box; outline: none; }
+    [contenteditable="true"] { user-select: text; cursor: text; outline: none; border-bottom: 1px dashed transparent; transition:0.2s; }
+    [contenteditable="true"]:focus { border-bottom-color: var(--accent); background: rgba(255, 77, 0, 0.05); }
+
+    body { margin: 0; background: var(--app-bg); color: var(--text-main); font-family: var(--font-stack); overflow: hidden; -webkit-font-smoothing: antialiased; }
+
+    #bg-canvas { position: fixed; top: 0; left: 0; width: 100%; height: 100%; z-index: 0; pointer-events: none; }
+
+    .scroller { height: 100vh; overflow-y: scroll; scroll-snap-type: y mandatory; position: relative; z-index: 10; scroll-behavior: smooth; }
+    .scroller::-webkit-scrollbar { width: 0; }
+
+    section { height: 100vh; width: 100vw; scroll-snap-align: center; display: flex; justify-content: center; align-items: center; }
+
+    .scaler-wrap { width: var(--slide-base-w); height: var(--slide-base-h); transform: scale(var(--scale)); transform-origin: center center; box-shadow: var(--slide-shadow); transition: transform 0.3s; }
+    
+    .slide-frame { 
+      width: 100%; height: 100%; 
+      background: var(--slide-bg); 
+      backdrop-filter: blur(var(--glass-blur)); 
+      border: 1px solid var(--slide-border); 
+      border-radius: 24px; 
+      position: relative; overflow: hidden; 
+      contain: layout style;
+    }
+
+    .pg-num { position: absolute; bottom: 30px; left: 50px; font-family: monospace; color: #888; font-size: 14px; pointer-events: none; z-index: 2; }
+
+    /* --- 组件系统 --- */
+    .comp { position: absolute; display: flex; flex-direction: column; justify-content: center; border: 1px solid transparent; transition: border 0.2s; z-index: 10; }
+    .comp.selected { border-color: var(--accent); z-index: 100; background: rgba(255,255,255,0.4); }
+    
+    /* 锁定状态样式 */
+    .comp.locked { border-color: var(--locked-color) !important; border-style: dashed; }
+    .comp.locked .drag-bar, .comp.locked .resize-handle { display: none !important; }
+    .comp.locked .comp-content { cursor: not-allowed !important; }
+
+    .drag-bar { height: 16px; width: 100%; background: #222; cursor: grab; position: absolute; top: -16px; left: 0; border-radius: 4px 4px 0 0; opacity: 0; transition: 0.2s; pointer-events: auto; }
+    .comp:hover .drag-bar, .comp.selected .drag-bar { opacity: 1; }
+    
+    .resize-handle { width: 12px; height: 12px; background: var(--accent); position: absolute; bottom: -6px; right: -6px; cursor: nwse-resize; border-radius: 50%; opacity: 0; transition: 0.2s; pointer-events: auto; }
+    .comp:hover .resize-handle, .comp.selected .resize-handle { opacity: 1; }
+
+    .comp-content { width: 100%; height: 100%; position: relative; overflow: hidden; font-family: inherit; line-height: 1.5; color: inherit; }
+    .comp[data-type="text"] .comp-content { cursor: text; }
+    
+    .comp[data-type="media"] .comp-content img { width: 100%; height: 100%; object-fit: cover; pointer-events: none; border-radius: 6px; display: block; }
+    
+    .comp.placeholder { border: 2px dashed #ccc; border-radius: 12px; background: rgba(0,0,0,0.02); }
+    .comp.placeholder .comp-content { display: flex; flex-direction: column; align-items: center; justify-content: center; color: #aaa; font-size: 14px; pointer-events: none; }
+
+    /* Loading Spinner */
+    .loader-overlay {
+        position: absolute; top:0; left:0; width:100%; height:100%;
+        background: rgba(255,255,255,0.8);
+        display: flex; flex-direction: column;
+        align-items: center; justify-content: center;
+        z-index: 200; font-size: 14px; color: #666;
+    }
+    .spinner {
+        width: 30px; height: 30px; border: 3px solid #eee;
+        border-top-color: var(--accent); border-radius: 50%;
+        animation: spin 1s linear infinite; margin-bottom: 8px;
+    }
+    @keyframes spin { 100% { transform: rotate(360deg); } }
+
+    /* --- 侦探工具 --- */
+    .pin { width: 24px; height: 24px; border-radius: 50%; background: radial-gradient(circle at 30% 30%, #555, #000); position: absolute; z-index: 500; cursor: pointer; box-shadow: 2px 4px 8px rgba(0,0,0,0.4); transform: translate(-50%, -50%); }
+    .pin:hover { transform: translate(-50%, -50%) scale(1.2); }
+    .pin.active-pin { box-shadow: 0 0 0 3px var(--accent); }
+    .string-svg-layer { position: absolute; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none; z-index: 400; overflow: visible; }
+    .detective-string { fill: none; stroke: var(--accent); stroke-width: 3px; stroke-linecap: round; filter: drop-shadow(0px 2px 2px rgba(0,0,0,0.3)); opacity: 0.9; }
+
+    /* --- 动效 --- */
+    .animate-in { opacity: 0; }
+    .active .animate-in { animation: blurFadeIn 1s cubic-bezier(0.16, 1, 0.3, 1) forwards; }
+    @keyframes blurFadeIn { from { opacity: 0; transform: translateY(40px) scale(0.98); filter: blur(10px); } to { opacity: 1; transform: translateY(0) scale(1); filter: blur(0); } }
+
+    .anim-top { opacity: 0; } .active .anim-top { animation: insertTop 1s ease forwards; }
+    @keyframes insertTop { from { opacity: 0; transform: translateY(-150px); filter: blur(20px); } to { opacity: 1; transform: translateY(0); filter: blur(0); } }
+    .anim-bottom { opacity: 0; } .active .anim-bottom { animation: insertBottom 1s ease forwards; }
+    @keyframes insertBottom { from { opacity: 0; transform: translateY(150px); filter: blur(20px); } to { opacity: 1; transform: translateY(0); filter: blur(0); } }
+
+    .corner-tl { opacity: 0; } .active .corner-tl { animation: flyTL 1s ease forwards; }
+    @keyframes flyTL { from { opacity: 0; transform: translate(-100px, -100px); filter: blur(20px); } to { opacity: 1; transform: translate(0,0); filter: blur(0); } }
+    .corner-tr { opacity: 0; } .active .corner-tr { animation: flyTR 1s ease forwards; }
+    @keyframes flyTR { from { opacity: 0; transform: translate(100px, -100px); filter: blur(20px); } to { opacity: 1; transform: translate(0,0); filter: blur(0); } }
+    .corner-bl { opacity: 0; } .active .corner-bl { animation: flyBL 1s ease forwards; }
+    @keyframes flyBL { from { opacity: 0; transform: translate(-100px, 100px); filter: blur(20px); } to { opacity: 1; transform: translate(0,0); filter: blur(0); } }
+    .corner-br { opacity: 0; } .active .corner-br { animation: flyBR 1s ease forwards; }
+    @keyframes flyBR { from { opacity: 0; transform: translate(100px, 100px); filter: blur(20px); } to { opacity: 1; transform: translate(0,0); filter: blur(0); } }
+
+    .sticker-slap { opacity: 0; transform-origin: center center; }
+    .active .sticker-slap { animation: stickerSlapAnim 0.6s cubic-bezier(0.175, 0.885, 0.32, 1.275) forwards; }
+    @keyframes stickerSlapAnim { 0% { opacity: 0; transform: scale(2) rotate(15deg); filter: blur(10px); } 100% { opacity: 1; transform: scale(1) rotate(-2deg); filter: blur(0); } }
+
+    /* Bullet Time Parabola */
+    .parabola-container { width: 100%; height: 100%; position: absolute; top:0; left:0; pointer-events: none; z-index: 0; }
+    .para-path { fill: none; stroke: url(#grad1); stroke-width: 4; stroke-linecap: round; }
+    .para-ball { 
+        offset-path: path("M 100 50 Q 600 450 1100 50"); 
+        width: 30px; height: 30px; border-radius: 50%; 
+        position: absolute; top:0; left:0; 
+        animation: moveBall 5s infinite cubic-bezier(0.45, 0, 0.55, 1) normal; 
+    }
+    @keyframes moveBall { 
+        0% { offset-distance: 0%; background-color: var(--accent); box-shadow: 0 0 15px var(--accent); } 
+        40% { background-color: #ff8800; box-shadow: 0 0 30px #ff8800; }
+        100% { offset-distance: 100%; background-color: var(--green); box-shadow: 0 0 40px var(--green), 0 0 10px #fff; } 
+    }
+
+    /* --- V32: Flip Card & Responsive Finale --- */
+    .slider-container { position: absolute; top: 150px; left: 100px; width: 1400px; height: 500px; overflow: hidden; border-radius: 20px; border: 1px solid #ccc; background: rgba(255,255,255,0.5); pointer-events: auto; transition: all 0.5s; }
+    .slider-track { display: flex; gap: 20px; padding: 20px; transition: transform 0.8s cubic-bezier(0.2, 0.8, 0.2, 1), gap 0.5s, width 0.5s; width: max-content; }
+    .slider-track.finale-mode { width: 100%; gap: 10px; justify-content: center; padding: 40px 0; }
+    .slider-item { width: 300px; height: 460px; flex-shrink: 0; position: relative; perspective: 1000px; transition: opacity 0.5s, width 0.5s, height 0.5s; }
+    .slider-track.finale-mode .slider-item { width: 215px; height: 330px; }
+    .slider-track.finale-mode .slider-item .card-back { font-size: 100px; }
+    .card-inner { position: relative; width: 100%; height: 100%; text-align: center; transition: transform 0.8s cubic-bezier(0.175, 0.885, 0.32, 1.275); transform-style: preserve-3d; }
+    .slider-item.flipped .card-inner { transform: rotateY(180deg); }
+    .card-front, .card-back { position: absolute; width: 100%; height: 100%; -webkit-backface-visibility: hidden; backface-visibility: hidden; border-radius: 12px; transition: font-size 0.5s; }
+    .card-front { background: transparent; }
+    .card-back { background: linear-gradient(135deg, var(--accent), var(--green)); color: white; transform: rotateY(180deg); display: flex; align-items: center; justify-content: center; font-size: 140px; font-weight: 900; font-family: 'Inter', sans-serif; box-shadow: 0 20px 50px rgba(0,0,0,0.3); border: 4px solid white; }
+    .slider-nav { position: absolute; top: 50%; transform: translateY(-50%); width: 50px; height: 50px; background: white; border-radius: 50%; border: 1px solid #ccc; cursor: pointer; display: flex; align-items: center; justify-content: center; font-size: 24px; box-shadow: 0 5px 15px rgba(0,0,0,0.1); z-index: 20; transition: opacity 0.5s; }
+    .nav-left { left: 20px; } .nav-right { right: 20px; }
+    .slider-nav:hover { background: var(--accent); color: white; }
+
+    /* UI - Sidebar */
+    .sidebar { position: fixed; top: 50%; right: 24px; transform: translateY(-50%); background: rgba(255,255,255,0.95); padding: 12px; border-radius: 16px; box-shadow: 0 20px 50px rgba(0,0,0,0.15); z-index: 5000; display: flex; flex-direction: column; gap: 10px; align-items: center; border: 1px solid rgba(255,255,255,0.8); backdrop-filter: blur(20px); width: 68px; }
+    .tool-group { width: 100%; display: flex; flex-direction: column; align-items: center; gap: 8px; padding-bottom: 8px; border-bottom: 1px solid #eee; }
+    .tool-group:last-child { border-bottom: none; }
+    .tool-btn { width: 44px; height: 44px; border-radius: 10px; border: 1px solid #eee; background: #fff; cursor: pointer; font-size: 18px; display: flex; align-items: center; justify-content: center; transition: 0.2s; color: #333; position:relative; }
+    .tool-btn:hover { background: var(--accent); color: white; transform: translateY(-2px); border-color: var(--accent); }
+    .tool-btn.active-tool { background: #333; color: #fff; border-color: #000; }
+    .tool-btn.active-state { background: #ffebeb; color: #ff4d4f; border-color: #ff4d4f; }
+    .tool-btn.mini { width: 44px; height: 32px; font-size: 14px; }
+    .prop-panel { display: none; flex-direction: column; gap: 6px; width: 100%; align-items: center; }
+    .sidebar.has-selection .prop-panel { display: flex; animation: slideIn 0.2s ease; }
+    @keyframes slideIn { from { opacity: 0; transform: translateX(10px); } to { opacity: 1; transform: translateX(0); } }
+    .input-row { display: flex; gap: 4px; width: 100%; justify-content: center; }
+    .num-input { width: 44px; height: 32px; text-align: center; border: 1px solid #ddd; border-radius: 6px; font-family: inherit; font-size: 14px; background: #f9f9f9; }
+    .num-input:focus { border-color: var(--accent); background: #fff; }
+    .num-input::-webkit-outer-spin-button, .num-input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+    .color-picker { width: 44px; height: 32px; padding: 2px; border: 1px solid #ddd; border-radius: 6px; background: #fff; cursor: pointer; }
+    .icon-btn { font-family: serif; font-weight: bold; }
+
+    /* Thumb UI & Reset Button */
+    .thumb-btn { position: absolute; bottom: 40px; right: 40px; width: 60px; height: 60px; border-radius: 50%; background: #333; color: #fff; border: 4px solid #fff; font-size: 24px; cursor: pointer; z-index: 2000; display: flex; align-items: center; justify-content: center; box-shadow: 0 10px 30px rgba(0,0,0,0.2); transition: all 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275); }
+    .thumb-btn:hover { transform: scale(1.1) rotate(-10deg); background: var(--accent); }
+    .thumb-btn:active { transform: scale(0.9); }
+    .thumb-btn.hidden { opacity: 0; transform: scale(0) rotate(180deg); pointer-events: none; }
+    .reset-btn { background: #fff; color: #333; border-color: #333; }
+    .reset-btn:hover { background: #eee; color: #000; transform: scale(1.1) rotate(-180deg); }
+
+    /* --- Lusion/Clock Flip Styles (Updated) --- */
+    .lusion-title-wrap {
+      display: flex;
+      justify-content: center;
+      align-items: baseline; /* 关键：确保翻转字和其他字底部对齐 */
+      gap: 0px; 
+      font-family: 'Inter', sans-serif;
+      line-height: 1;
+      white-space: nowrap;
+    }
+    
+    .char-box {
+      position: relative;
+      display: inline-block;
+      overflow: hidden;
+      height: 1em; /* 限制高度为一行文字高度 */
+      vertical-align: baseline; /* 配合 flex 的 baseline 对齐 */
+    }
+    
+    .char-scroll {
+      display: flex;
+      flex-direction: column;
+      transform: translateY(0);
+      will-change: transform;
+    }
+    
+    .char-scroll span {
+      display: block;
+      height: 1em;
+      line-height: 1;
+      text-align: center;
+    }
+
+    /* 跑路L的样式 */
+    .runner-l {
+        display: inline-block;
+        transition: transform 0.1s ease-out;
+        will-change: transform;
+        cursor: default;
+    }
+
+  </style>
+</head>
+<body>
+
+  <canvas id="bg-canvas"></canvas>
+
+  <div class="sidebar" id="main-sidebar">
+    <div class="tool-group">
+        <button class="tool-btn" onclick="undo()" title="Undo (Ctrl+Z)">↩</button>
+    </div>
+    <div class="tool-group">
+        <button class="tool-btn" onclick="triggerInput('inp-img')" title="Import Images/GIFs (Multiple)">🖼</button>
+        <button class="tool-btn" onclick="triggerInput('inp-model')" title="Model (Obj/GLB) 40MB+ OK">🧊</button>
+        <button class="tool-btn" onclick="spawnText()" title="Text">T</button>
+    </div>
+    <div class="tool-group prop-panel" id="text-props">
+        <div class="input-row"><button class="tool-btn mini" onclick="adjFontSize(-2)">-</button></div>
+        <div class="input-row"><input type="number" id="font-size-val" class="num-input" value="32" onchange="applyFontSize(this.value)"></div>
+        <div class="input-row"><button class="tool-btn mini" onclick="adjFontSize(2)">+</button></div>
+        <div class="input-row" style="margin-top:4px;"><button class="tool-btn mini icon-btn" onclick="toggleBold()" title="Bold">B</button></div>
+        <div class="input-row"><button class="tool-btn mini icon-btn" onclick="toggleItalic()" title="Italic">I</button></div>
+        <div class="input-row"><input type="color" id="text-color" class="color-picker" oninput="applyColor(this.value)" title="Text Color"></div>
+        <div class="input-row" style="margin-top:4px;"><button class="tool-btn mini" onclick="alignText('left')">⇤</button></div>
+        <div class="input-row"><button class="tool-btn mini" onclick="alignText('center')">↔</button></div>
+    </div>
+    <div class="tool-group">
+        <button class="tool-btn" id="btn-pin" onclick="toggleTool('pin')" title="Pin">📌</button>
+        <button class="tool-btn" id="btn-string" onclick="toggleTool('string')" title="String">🧶</button>
+    </div>
+    <div class="tool-group prop-panel" id="layer-props">
+        <button class="tool-btn mini" onclick="changeLayer(1)" title="Bring Forward">▲</button>
+        <button class="tool-btn mini" onclick="changeLayer(-1)" title="Send Backward">▼</button>
+        <button class="tool-btn mini" id="btn-lock" onclick="toggleLock()" title="Lock/Unlock">🔒</button>
+    </div>
+    <div class="tool-group">
+        <button class="tool-btn" onclick="confirmDelete()" style="color:#ff4d4f;" title="Delete Element">🗑</button>
+    </div>
+    <div class="tool-group">
+        <button class="tool-btn" onclick="addNewSlide()" style="color:#00CC66; font-weight:bold;" title="New Slide">+</button>
+        <button class="tool-btn" onclick="saveProject()" style="color:#2953FF;" title="Save HTML">💾</button>
+    </div>
+    <div class="tool-group" style="border-top: 1px solid #eee; padding-top:8px;">
+        <button class="tool-btn mini" onclick="moveSlide(-1)" title="Page Up" style="font-size: 12px; height: 28px;">Page ▲</button>
+        <button class="tool-btn mini" onclick="moveSlide(1)" title="Page Down" style="font-size: 12px; height: 28px;">Page ▼</button>
+    </div>
+  </div>
+
+  <input type="file" id="inp-img" hidden multiple accept="image/*">
+  <input type="file" id="inp-model" hidden accept=".glb,.gltf,.obj">
+
+  <div class="scroller" id="scroller"></div>
+
+  <svg width="0" height="0">
+    <defs>
+      <linearGradient id="grad1" x1="0%" y1="0%" x2="100%" y2="0%">
+        <stop offset="0%" style="stop-color:#FF4D00;stop-opacity:1" />
+        <stop offset="100%" style="stop-color:#00CC66;stop-opacity:1" />
+      </linearGradient>
+    </defs>
+  </svg>
+
+  <script type="module">
+    import * as THREE from 'three';
+    import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+    import { OBJLoader } from 'three/addons/loaders/OBJLoader.js';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+    const scroller = document.getElementById('scroller');
+    const sidebar = document.getElementById('main-sidebar');
+    const fontSizeInput = document.getElementById('font-size-val');
+    const textProps = document.getElementById('text-props');
+    const layerProps = document.getElementById('layer-props');
+    const btnLock = document.getElementById('btn-lock');
+
+    let selectedComp = null;
+    let toolMode = 'cursor'; 
+    let firstPin = null; 
+    const historyStack = [];
+    let clipboard = null;
+
+    // --- Core Logic ---
+    window.undo = () => {
+      if (historyStack.length === 0) return;
+      scroller.innerHTML = historyStack.pop();
+      selectedComp = null;
+      firstPin = null;
+      updateUIState();
+      restoreModels();
+      setupObserver(); 
+      setupClockFlip(); 
+    };
+    function saveState() {
+      if (historyStack.length > 8) historyStack.shift();
+      historyStack.push(scroller.innerHTML);
+    }
+
+    // --- Content ---
+    const slidesData = [
+      // Page 1: Custom Title with Grouped Flipping
+      { 
+        customHTML: `
+          <div style="position:absolute; top:300px; left:50%; transform:translateX(-50%); text-align:center;">
+             <div class="lusion-title-wrap" id="clock-title" style="font-size:110px; font-weight:900; color:#1d1d1f; letter-spacing:-2px;">
+                <span>C</span>
+                <div class="char-box group-1"><div class="char-scroll"><span>O</span><span>O</span></div></div>
+                <div class="char-box group-2"><div class="char-scroll"><span>N</span><span>N</span></div></div>
+                <span>C</span>
+                <span>E</span>
+                <div class="char-box group-3"><div class="char-scroll"><span>P</span><span>P</span></div></div>
+                <span>T</span>
+                <span>U</span>
+                <span>A</span>
+                <span class="runner-l">L</span>
+             </div>
+             
+             <div class="lusion-title-wrap" style="font-size:48px; font-weight:700; color:#FF4D00; margin-top:20px; letter-spacing:1px;">
+                AIGC&nbsp;
+                <div class="char-box group-2"><div class="char-scroll"><span>×</span><span>×</span></div></div>
+                &nbsp;竞速
+                <div class="char-box group-3"><div class="char-scroll"><span>跑</span><span>跑</span></div></div>
+                鞋概念
+                <div class="char-box group-1"><div class="char-scroll"><span>结</span><span>结</span></div></div>
+                构探索
+             </div>
+             
+             <div style="margin-top:200px; color:#999; font-family:monospace; font-size:18px;">
+                汇报人: 杨韩彬 Yang Hanbin
+             </div>
+          </div>
+        ` 
+      },
+      // Page 2: Contents
+      { elements: [
+          { type:'text', t:'CONTENTS', x:100, y:100, w:400, h:60, s:48, wgt:900 },
+          { type:'text', t:'目录索引', x:100, y:160, w:200, h:30, s:20, color:'var(--accent)', wgt:600 },
+          { type:'text', t:'01. Context Analysis / 问题背景', x:120, y:300, w:600, h:50, s:28, wgt:600 },
+          { type:'text', t:'02. Structural Ideation / 结构思路', x:120, y:450, w:600, h:50, s:28, wgt:600 },
+          { type:'text', t:'03. AIGC Workflow / 发散与探索', x:850, y:300, w:600, h:50, s:28, wgt:600 },
+          { type:'text', t:'04. Summary / 回顾总结', x:850, y:450, w:600, h:50, s:28, wgt:600 }] },
+      // Page 3: Section 1 Title
+      { elements: [
+          { type:'text', t:'01', x:600, y:250, w:400, h:250, s:200, wgt:900, color:'rgba(0,0,0,0.05)', align:'center' },
+          { type:'text', t:'问题背景', x:500, y:450, w:600, h:80, s:64, wgt:800, color:'var(--accent)', align:'center' },
+          { type:'text', t:'CONTEXT ANALYSIS', x:500, y:540, w:600, h:40, s:20, color:'#666', align:'center', spacing:4 }] },
+      // Page 4: Landscape
+      { elements: [
+          { type:'text', t:'LANDSCAPE 竞速跑鞋现状', x:100, y:80, w:800, h:60, s:40, wgt:800 },
+          { type:'text', t:'同质化 Homogeneity', x:100, y:200, w:400, h:40, s:28, color:'var(--accent)', wgt:700, anim:'top' }, 
+          { type:'text', t:'材料与中底技术逐渐趋于同质化。', x:100, y:250, w:400, h:60, s:18, color:'#555', anim:'top' },
+          { type:'ph', x:100, y:400, w:400, h:350, anim:'top' },
+
+          { type:'text', t:'路径单一 Single Path', x:600, y:200, w:400, h:40, s:28, color:'var(--accent)', wgt:700, anim:'bottom' }, 
+          { type:'text', t:'动力路径更多集中在前掌和中底区域。', x:600, y:250, w:400, h:60, s:18, color:'#555', anim:'bottom' },
+          { type:'ph', x:600, y:400, w:400, h:350, anim:'bottom' },
+
+          { type:'text', t:'潜力闲置 Unused Potential', x:1100, y:200, w:400, h:40, s:28, color:'var(--accent)', wgt:700, anim:'top' }, 
+          { type:'text', t:'小腿跟腱的弹性潜力尚未被充分利用。', x:1100, y:250, w:400, h:60, s:18, color:'#555', anim:'top' },
+          { type:'ph', x:1100, y:400, w:400, h:350, anim:'top' }
+      ]},
+      // Page 5: Pain Point
+      { elements: [
+          { type:'text', t:'PAIN POINT 核心痛点', x:100, y:80, w:600, h:60, s:40, wgt:800 }, 
+          { type:'text', t:'跟腱弹性潜力未释放', x:100, y:250, w:600, h:60, s:48, wgt:800, color:'var(--accent)' }, 
+          { type:'text', t:'Achilles Tendon Potential Not Fully Released', x:100, y:320, w:600, h:40, s:24, color:'#555' },
+          { type:'ph', x:800, y:200, w:700, h:550 }] },
+      // Page 6: Section 2 Title
+      { elements: [
+          { type:'text', t:'02', x:600, y:250, w:400, h:250, s:200, wgt:900, color:'rgba(0,0,0,0.05)', align:'center' },
+          { type:'text', t:'结构思路', x:500, y:450, w:600, h:80, s:64, wgt:800, color:'var(--accent)', align:'center' },
+          { type:'text', t:'STRUCTURAL IDEATION', x:500, y:540, w:600, h:40, s:20, color:'#666', align:'center', spacing:4 }] },
+      // Page 7: Research
+      { elements: [{ type:'text', t:'RESEARCH 文献调研', x:100, y:80, w:600, h:60, s:40, wgt:800 }, { type:'ph', x:800, y:150, w:700, h:600 }] },
+      // Page 8: Biomechanics
+      { elements: [
+          { type:'text', t:'BIOMECHANICS 生物力学分析', x:100, y:80, w:800, h:60, s:40, wgt:800 },
+          { type:'text', t:'01 Elasticity / 弹性', x:100, y:200, w:300, h:40, s:24, color:'var(--accent)', anim:'tl' }, { type:'text', t:'跟腱可储存并回收大量弹性应变能。', x:100, y:250, w:600, h:60, s:18, color:'#555', anim:'tl' },
+          { type:'text', t:'02 Timing / 时序', x:850, y:200, w:300, h:40, s:24, color:'var(--accent)', anim:'tr' }, { type:'text', t:'时序优化优于单纯强度叠加。', x:850, y:250, w:600, h:60, s:18, color:'#555', anim:'tr' },
+          { type:'text', t:'03 Push-off / 蹬伸', x:100, y:450, w:300, h:40, s:24, color:'var(--accent)', anim:'bl' }, { type:'text', t:'蹬伸阶段决定了推进效率的关键。', x:100, y:500, w:600, h:60, s:18, color:'#555', anim:'bl' },
+          { type:'text', t:'04 Guidance / 引导', x:850, y:450, w:300, h:40, s:24, color:'var(--accent)', anim:'br' }, { type:'text', t:'结构用于引导而非替代人体肌肉发力。', x:850, y:500, w:600, h:60, s:18, color:'#555', anim:'br' }
+      ]},
+      // Page 9: Bullet Time Parabola
+      { customHTML: `<div class="parabola-container"><svg width="1200" height="500" style="overflow:visible; position:absolute; top:200px; left:200px;"><path d="M 0 50 Q 600 550 1200 50" class="para-path" /></svg><div class="para-ball" style="top:200px; left:200px;"></div></div><div class="comp animate-in" data-type="text" style="left:100px; top:80px; width:600px; height:60px;"><div class="comp-content" contenteditable="true" style="font-size:40px; font-weight:800; font-family:'Inter'">CORE IDEA 核心策略</div><div class="drag-bar"></div></div><div class="comp animate-in" data-type="text" style="left:150px; top:200px; width:400px;"><div class="comp-content" contenteditable="true" style="font-size:24px; font-weight:700; color:var(--accent);">Phase 1: Delay (延迟)</div><div style="font-size:16px; color:#666;">前段不介入，避免无效消耗</div><div class="drag-bar"></div></div><div class="comp animate-in" data-type="text" style="left:600px; top:750px; width:400px;"><div class="comp-content" contenteditable="true" style="font-size:24px; font-weight:700; color:#888;">Phase 2: Accumulate (积累)</div><div style="font-size:16px; color:#666;">动作展开时逐步积累弹性</div><div class="drag-bar"></div></div><div class="comp animate-in" data-type="text" style="left:1300px; top:200px; width:400px;"><div class="comp-content" contenteditable="true" style="font-size:24px; font-weight:700; color:var(--green);">Phase 3: Release (释放)</div><div style="font-size:16px; color:#666;">蹬伸阶段集中输出推进</div><div class="drag-bar"></div></div>` },
+      // Page 10: Section 3 Title
+      { elements: [
+          { type:'text', t:'03', x:600, y:250, w:400, h:250, s:200, wgt:900, color:'rgba(0,0,0,0.05)', align:'center' },
+          { type:'text', t:'发散与探索', x:500, y:450, w:600, h:80, s:64, wgt:800, color:'var(--accent)', align:'center' },
+          { type:'text', t:'AIGC WORKFLOW EXPLORATION', x:500, y:540, w:600, h:40, s:20, color:'#666', align:'center', spacing:4 }] },
+      // Page 11: Moodboard
+      { customHTML: `<div class="comp animate-in" data-type="text" style="left:100px; top:80px; width:600px; height:60px;"><div class="comp-content" contenteditable="true" style="font-size:40px; font-weight:800; font-family:'Inter'">MOODBOARD 灵感板</div><div class="drag-bar"></div></div><div class="comp sticker-slap placeholder" data-type="media" style="left:100px; top:200px; width:1400px; height:600px; transform: rotate(-2deg); box-shadow: 0 20px 60px rgba(0,0,0,0.2);"><div class="comp-content"><div>+ LARGE STICKER</div></div><div class="drag-bar"></div><div class="resize-handle"></div></div>` },
+      // Page 12: Step 1
+      { elements: [{ type:'text', t:'STEP 01: SKETCH', x:100, y:80, w:600, h:60, s:40, wgt:800 }, { type:'text', t:'AIGC参与草图发散', x:100, y:140, w:400, h:30, s:20, color:'#555' }, { type:'ph', x:800, y:180, w:700, h:600, anim:'paper' }] },
+      // Page 13: Step 2
+      { elements: [{ type:'text', t:'STEP 02: MODELING', x:100, y:80, w:600, h:60, s:40, wgt:800 }, { type:'text', t:'AI快速建模修改', x:100, y:140, w:400, h:30, s:20, color:'#555' }, { type:'ph', x:100, y:180, w:750, h:600 }] },
+      // Page 14: Step 3
+      { elements: [{ type:'text', t:'STEP 03: PREVIEW', x:100, y:80, w:600, h:60, s:40, wgt:800 }, { type:'text', t:'AI视频与立体表达', x:100, y:140, w:400, h:30, s:20, color:'#555' }, { type:'ph', x:800, y:180, w:700, h:600 }] },
+      // Page 15: Section 4 Title
+      { elements: [
+          { type:'text', t:'04', x:600, y:250, w:400, h:250, s:200, wgt:900, color:'rgba(0,0,0,0.05)', align:'center' },
+          { type:'text', t:'回顾总结', x:500, y:450, w:600, h:80, s:64, wgt:800, color:'var(--accent)', align:'center' },
+          { type:'text', t:'SUMMARY & REVIEW', x:500, y:540, w:600, h:40, s:20, color:'#666', align:'center', spacing:4 }] },
+      // Page 16: Value
+      { elements: [
+          { type:'text', t:'GROWTH 个人成长复盘', x:100, y:80, w:800, h:60, s:40, wgt:800 },
+          
+          { type:'text', t:'不止于画图 Implementation', x:100, y:200, w:400, h:40, s:24, wgt:700, color:'var(--accent)' },
+          { type:'text', t:'设计不仅是视觉表达，更要关注工艺、落地与成本控制。', x:100, y:250, w:400, h:80, s:18, color:'#555' },
+          { type:'ph', x:100, y:350, w:400, h:250 },
+
+          { type:'text', t:'主动学习 Active Learning', x:600, y:200, w:400, h:40, s:24, wgt:700, color:'var(--accent)' },
+          { type:'text', t:'保持好奇心和开放心态，主动吸收跨领域知识，拓宽思维。', x:600, y:250, w:400, h:80, s:18, color:'#555' },
+          { type:'ph', x:600, y:350, w:400, h:250 },
+
+          { type:'text', t:'AI 赋能 Empowerment', x:1100, y:200, w:400, h:40, s:24, wgt:700, color:'var(--accent)' },
+          { type:'text', t:'将 AI 作为提升效率与创造力的工具，持续学习新技术。', x:1100, y:250, w:400, h:80, s:18, color:'#555' },
+          { type:'ph', x:1100, y:350, w:400, h:250 }
+      ]},
+      /* Page 17: Finale with Flip Cards & Reset Button */
+      {
+        customHTML: `
+          <div class="header animate-in" style="position:absolute; top:50px; left:100px; width:1400px; border-bottom:2px solid #ddd; font-size:40px; font-weight:800; padding-bottom:10px;">THE END</div>
+          
+          <div class="slider-container animate-in" id="slider-17" style="animation-delay: 0.2s;">
+             <div class="slider-nav nav-left" onclick="slideLeft()">‹</div>
+             <div class="slider-nav nav-right" onclick="slideRight()">›</div>
+             <div class="slider-track">
+                <div class="slider-item" style="transition-delay: 0ms;"><div class="card-inner"><div class="card-front"><div class="comp placeholder" data-type="media" style="width:100%; height:100%;"><div class="comp-content"><div>+ 1</div></div></div></div><div class="card-back">T</div></div></div>
+                <div class="slider-item" style="transition-delay: 50ms;"><div class="card-inner"><div class="card-front"><div class="comp placeholder" data-type="media" style="width:100%; height:100%;"><div class="comp-content"><div>+ 2</div></div></div></div><div class="card-back">H</div></div></div>
+                <div class="slider-item" style="transition-delay: 100ms;"><div class="card-inner"><div class="card-front"><div class="comp placeholder" data-type="media" style="width:100%; height:100%;"><div class="comp-content"><div>+ 3</div></div></div></div><div class="card-back">A</div></div></div>
+                <div class="slider-item" style="transition-delay: 150ms;"><div class="card-inner"><div class="card-front"><div class="comp placeholder" data-type="media" style="width:100%; height:100%;"><div class="comp-content"><div>+ 4</div></div></div></div><div class="card-back">N</div></div></div>
+                <div class="slider-item" style="transition-delay: 200ms;"><div class="card-inner"><div class="card-front"><div class="comp placeholder" data-type="media" style="width:100%; height:100%;"><div class="comp-content"><div>+ 5</div></div></div></div><div class="card-back">K</div></div></div>
+                <div class="slider-item" style="transition-delay: 250ms;"><div class="card-inner"><div class="card-front"><div class="comp placeholder" data-type="media" style="width:100%; height:100%;"><div class="comp-content"><div>+ 6</div></div></div></div><div class="card-back">S</div></div></div>
+                <div class="slider-item" style="transition-delay: 300ms;"><div class="comp placeholder" data-type="media" style="width:100%; height:100%;"><div class="comp-content"><div>+ 7</div></div></div></div>
+                <div class="slider-item" style="transition-delay: 350ms;"><div class="comp placeholder" data-type="media" style="width:100%; height:100%;"><div class="comp-content"><div>+ 8</div></div></div></div>
+                <div class="slider-item" style="transition-delay: 400ms;"><div class="comp placeholder" data-type="media" style="width:100%; height:100%;"><div class="comp-content"><div>+ 9</div></div></div></div>
+             </div>
+          </div>
+          
+          <button class="thumb-btn animate-in" onclick="finishPresentation(this)" title="Show Finale" style="animation-delay: 0.5s;">👍</button>
+          <button class="thumb-btn reset-btn hidden" onclick="resetFinale(this)" title="Back to Gallery">↺</button>
+        `
+      }
+    ];
+
+    function init() {
+      initNetworkBackground();
+      if (scroller.innerHTML.trim() === '') {
+        renderDefaultSlides();
+      } else {
+        restoreModels();
+        bindCarouselEvents();
+      }
+      setupDelegatedEvents();
+      fitSlides();
+      window.addEventListener('resize', fitSlides);
+      setupObserver();
+      setupCopyPaste();
+      updatePageNumbers();
+      setupClockFlip();
+    }
+
+    // --- Special Effect: Clock Flip Logic (Fixed Loop A->A->A) ---
+    let flipInterval;
+    function setupClockFlip() {
+        if(flipInterval) clearInterval(flipInterval);
+        
+        // Groups: 1, 2, 3
+        let currentGroup = 1; 
+        
+        flipInterval = setInterval(() => {
+            // Select elements for the current group
+            const targets = document.querySelectorAll(`.group-${currentGroup} .char-scroll`);
+            
+            targets.forEach(el => {
+                // 1. Trigger Animation (Scroll Down 1 unit)
+                // Use a bouncy bezier for mechanical feel
+                el.style.transition = 'transform 1s cubic-bezier(0.34, 1.56, 0.64, 1)';
+                el.style.transform = 'translateY(-1em)'; 
+                
+                // 2. Reset instantly after animation
+                setTimeout(() => {
+                    el.style.transition = 'none';
+                    el.style.transform = 'translateY(0)';
+                }, 1000); // Match duration
+            });
+            
+            // Cycle group (1 -> 2 -> 3 -> 1)
+            currentGroup = (currentGroup % 3) + 1;
+            
+        }, 2000); // Trigger every 2 seconds
+
+        // Runner L Logic (Kept)
+        const runner = document.querySelector('.runner-l');
+        if(runner) {
+            window.addEventListener('mousemove', (e) => {
+                const rect = runner.getBoundingClientRect();
+                const centerX = rect.left + rect.width / 2;
+                const centerY = rect.top + rect.height / 2;
+                
+                const dx = e.clientX - centerX;
+                const dy = e.clientY - centerY;
+                const dist = Math.sqrt(dx*dx + dy*dy);
+                
+                const maxDist = 200; 
+                
+                if(dist < maxDist) {
+                    const power = (maxDist - dist) / maxDist;
+                    const moveX = -(dx * power * 0.8);
+                    const moveY = -(dy * power * 0.8);
+                    runner.style.transform = `translate(${moveX}px, ${moveY}px)`;
+                } else {
+                    runner.style.transform = `translate(0, 0)`;
+                }
+            });
+        }
+    }
+
+    // --- V32 Finale Logic ---
+    window.finishPresentation = (btn) => {
+        saveState();
+        const frame = btn.closest('.slide-frame');
+        const track = frame.querySelector('.slider-track');
+        const items = frame.querySelectorAll('.slider-item');
+        const navs = frame.querySelectorAll('.slider-nav');
+        const resetBtn = frame.querySelector('.reset-btn'); 
+        
+        track.style.transform = 'translateX(0px)';
+        carouselIdx = 0;
+        track.classList.add('finale-mode'); 
+
+        btn.classList.add('hidden');
+        if(resetBtn) resetBtn.classList.remove('hidden');
+
+        navs.forEach(n => { n.style.opacity = '0'; n.style.pointerEvents = 'none'; });
+        
+        items.forEach((item, idx) => {
+            if(idx < 6) {
+                setTimeout(() => item.classList.add('flipped'), idx * 100 + 300); 
+            } else {
+                item.style.opacity = '0';
+                setTimeout(() => item.style.display = 'none', 500);
+            }
+        });
+    };
+
+    window.resetFinale = (btn) => {
+        const frame = btn.closest('.slide-frame');
+        const track = frame.querySelector('.slider-track');
+        const items = frame.querySelectorAll('.slider-item');
+        const navs = frame.querySelectorAll('.slider-nav');
+        const thumbBtn = frame.querySelector('.thumb-btn:not(.reset-btn)');
+
+        track.classList.remove('finale-mode');
+        btn.classList.add('hidden');
+        if(thumbBtn) thumbBtn.classList.remove('hidden');
+
+        navs.forEach(n => { n.style.opacity = '1'; n.style.pointerEvents = 'auto'; });
+
+        items.forEach((item, idx) => {
+            item.classList.remove('flipped');
+            if(idx >= 6) {
+                item.style.display = 'block';
+                requestAnimationFrame(() => item.style.opacity = '1');
+            }
+        });
+    };
+
+    function renderDefaultSlides() {
+      scroller.innerHTML = '';
+      slidesData.forEach((slide, idx) => {
+        const sec = document.createElement('section');
+        const wrap = document.createElement('div'); wrap.className = 'scaler-wrap';
+        const frame = document.createElement('div'); frame.className = 'slide-frame';
+        const svgLayer = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+        svgLayer.classList.add('string-svg-layer');
+        frame.appendChild(svgLayer);
+        const pg = document.createElement('div'); pg.className = 'pg-num'; pg.innerHTML = `${idx+1}`;
+        frame.appendChild(pg);
+        wrap.appendChild(frame);
+        sec.appendChild(wrap);
+        scroller.appendChild(sec);
+
+        if (slide.customHTML) {
+          const temp = document.createElement('div'); temp.innerHTML = slide.customHTML;
+          while(temp.firstChild) frame.appendChild(temp.firstChild);
+          if(idx === 16) {
+             frame.querySelectorAll('.slider-item .comp').forEach(c => bindCompInner(c));
+             bindCarouselEvents();
+          }
+        } else {
+          slide.elements.forEach((el, i) => createComp(frame, el, i));
+        }
+      });
+    }
+
+    function bindCompInner(comp) {
+        comp.innerHTML += `<div class="drag-bar"></div><div class="resize-handle"></div>`;
+    }
+
+    function createComp(parent, data, delayIdx) {
+      const comp = document.createElement('div');
+      let animClass = 'animate-in';
+      if (data.anim === 'top') animClass = 'anim-top';
+      if (data.anim === 'bottom') animClass = 'anim-bottom';
+      if (data.anim === 'tl') animClass = 'corner-tl';
+      if (data.anim === 'tr') animClass = 'corner-tr';
+      if (data.anim === 'bl') animClass = 'corner-bl';
+      if (data.anim === 'br') animClass = 'corner-br';
+      if (data.anim === 'paper') animClass = 'paper-slap';
+
+      comp.className = `comp ${animClass}`;
+      comp.style.left = data.x + 'px'; comp.style.top = data.y + 'px';
+      comp.style.width = data.w + 'px'; comp.style.height = data.h + 'px';
+      comp.style.animationDelay = (delayIdx * 50) + 'ms';
+      comp.style.zIndex = 10;
+
+      if (data.type === 'ph') {
+        comp.classList.add('placeholder');
+        comp.dataset.type = 'media';
+        comp.innerHTML = `<div class="comp-content"><div>+</div></div>`;
+      } else {
+        comp.dataset.type = 'text';
+        comp.innerHTML = `<div class="comp-content" contenteditable="true" style="font-size:${data.s}px; font-weight:${data.wgt||400}; color:${data.color||'#1d1d1f'}; text-align:${data.align||'left'}; font-family:${data.font==='mono'?'var(--font-mono)':'inherit'};">${data.t}</div>`;
+      }
+      comp.innerHTML += `<div class="drag-bar"></div><div class="resize-handle"></div>`;
+      parent.appendChild(comp);
+      return comp;
+    }
+
+    // --- Copy / Paste Logic ---
+    function setupCopyPaste() {
+        window.addEventListener('keydown', (e) => {
+            if((e.ctrlKey || e.metaKey) && e.key === 'c') {
+                if(selectedComp && !document.activeElement.isContentEditable) {
+                    const content = selectedComp.querySelector('.comp-content');
+                    clipboard = {
+                        type: selectedComp.dataset.type,
+                        width: selectedComp.style.width,
+                        height: selectedComp.style.height,
+                        zIndex: selectedComp.style.zIndex,
+                        inner: content.innerHTML,
+                        modelData: content.dataset.modelData,
+                        modelExt: content.dataset.modelExt
+                    };
+                }
+            }
+            if((e.ctrlKey || e.metaKey) && e.key === 'v') {
+                if(clipboard) {
+                    const frame = getActiveFrame();
+                    if(frame) {
+                        saveState();
+                        const comp = document.createElement('div');
+                        comp.className = 'comp animate-in';
+                        comp.style.left = '100px'; comp.style.top = '100px';
+                        comp.style.width = clipboard.width; comp.style.height = clipboard.height;
+                        comp.style.zIndex = clipboard.zIndex || 10;
+                        comp.dataset.type = clipboard.type;
+                        comp.innerHTML = `<div class="comp-content">${clipboard.inner}</div><div class="drag-bar"></div><div class="resize-handle"></div>`;
+                        const content = comp.querySelector('.comp-content');
+                        if(clipboard.modelData) {
+                            content.dataset.modelData = clipboard.modelData;
+                            content.dataset.modelExt = clipboard.modelExt;
+                            init3D(content, clipboard.modelData, clipboard.modelExt);
+                        }
+                        frame.appendChild(comp);
+                        selectComp(comp);
+                    }
+                }
+            }
+        });
+    }
+
+    // --- Carousel Logic ---
+    let carouselIdx = 0;
+    function bindCarouselEvents() {
+       window.slideLeft = () => {
+           const track = document.querySelector('.slider-track');
+           if(!track) return;
+           carouselIdx = Math.max(0, carouselIdx - 1);
+           track.style.transform = `translateX(-${carouselIdx * 320}px)`;
+       };
+       window.slideRight = () => {
+           const track = document.querySelector('.slider-track');
+           if(!track) return;
+           carouselIdx = Math.min(6, carouselIdx + 1); 
+           track.style.transform = `translateX(-${carouselIdx * 320}px)`;
+       };
+    }
+
+    window.addNewSlide = () => {
+        saveState();
+        const sec = document.createElement('section');
+        const wrap = document.createElement('div'); wrap.className = 'scaler-wrap';
+        const frame = document.createElement('div'); frame.className = 'slide-frame';
+        const pg = document.createElement('div'); pg.className = 'pg-num'; pg.innerHTML = `New`;
+        const svgLayer = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+        svgLayer.classList.add('string-svg-layer');
+        frame.appendChild(svgLayer);
+        frame.appendChild(pg);
+        wrap.appendChild(frame);
+        sec.appendChild(wrap);
+        scroller.appendChild(sec);
+        setTimeout(() => sec.scrollIntoView({behavior:'smooth'}), 100);
+        setupObserver();
+        updatePageNumbers();
+    };
+
+    window.moveSlide = (dir) => {
+        const frame = getActiveFrame();
+        if(!frame) return;
+        const currentSec = frame.closest('section');
+        if (dir === -1 && currentSec.previousElementSibling) {
+            saveState();
+            currentSec.parentNode.insertBefore(currentSec, currentSec.previousElementSibling);
+            currentSec.scrollIntoView({behavior:'smooth'});
+            updatePageNumbers();
+        } else if (dir === 1 && currentSec.nextElementSibling) {
+            saveState();
+            currentSec.parentNode.insertBefore(currentSec.nextElementSibling, currentSec);
+            currentSec.scrollIntoView({behavior:'smooth'});
+            updatePageNumbers();
+        }
+    };
+    
+    function updatePageNumbers() {
+        const pgs = document.querySelectorAll('.pg-num');
+        pgs.forEach((pg, index) => { pg.innerHTML = (index + 1).toString().padStart(2, '0'); });
+    }
+
+    window.toggleTool = (mode) => {
+      if(toolMode === mode) toolMode = 'cursor'; else toolMode = mode;
+      document.querySelectorAll('.tool-btn').forEach(b => b.classList.remove('active-tool'));
+      if(toolMode !== 'cursor') document.getElementById(`btn-${toolMode}`).classList.add('active-tool');
+      firstPin = null; document.querySelectorAll('.pin').forEach(p => p.classList.remove('active-pin'));
+    };
+
+    function setupDelegatedEvents() {
+      scroller.addEventListener('mousedown', (e) => {
+        const target = e.target;
+        const frame = target.closest('.slide-frame');
+        const comp = target.closest('.comp');
+
+        if(toolMode === 'pin' && frame) {
+           e.stopPropagation(); saveState();
+           const rect = frame.getBoundingClientRect();
+           const scale = getScale();
+           createPin(frame, (e.clientX - rect.left) / scale, (e.clientY - rect.top) / scale);
+           return;
+        }
+        if(toolMode === 'string') {
+           const clickedPin = target.closest('.pin');
+           if(clickedPin) {
+             e.stopPropagation();
+             if(!firstPin) { firstPin = clickedPin; clickedPin.classList.add('active-pin'); } 
+             else { if(firstPin !== clickedPin) { saveState(); createString(frame, firstPin, clickedPin); } firstPin.classList.remove('active-pin'); firstPin = null; }
+           }
+           return;
+        }
+
+        if(!comp && !target.closest('.sidebar')) { 
+            if(selectedComp) { selectedComp.classList.remove('selected'); selectedComp = null; updateUIState(); } 
+            return; 
+        }
+        if(comp) {
+          if(comp.dataset.type === 'text' && target.closest('.comp-content')) { 
+              if(comp.classList.contains('locked')) { e.stopPropagation(); selectComp(comp); return; }
+              saveState(); selectComp(comp); return; 
+          }
+          e.stopPropagation(); selectComp(comp);
+          if(comp.classList.contains('locked')) return;
+          if(target.classList.contains('resize-handle')) startResize(e, comp); else startDrag(e, comp);
+        }
+      });
+    }
+
+    function createPin(frame, x, y) {
+      const pin = document.createElement('div'); pin.className = 'pin';
+      pin.style.left = x + 'px'; pin.style.top = y + 'px';
+      frame.appendChild(pin);
+    }
+    function createString(frame, p1, p2) {
+      const svg = frame.querySelector('.string-svg-layer');
+      if(!svg) return;
+      const x1 = parseFloat(p1.style.left), y1 = parseFloat(p1.style.top);
+      const x2 = parseFloat(p2.style.left), y2 = parseFloat(p2.style.top);
+      const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+      path.setAttribute("class", "detective-string");
+      const cx = (x1 + x2) / 2, cy = (y1 + y2) / 2 + 50;
+      path.setAttribute("d", `M ${x1} ${y1} Q ${cx} ${cy} ${x2} ${y2}`);
+      svg.appendChild(path);
+    }
+
+    function selectComp(comp) {
+      if(selectedComp) selectedComp.classList.remove('selected');
+      selectedComp = comp;
+      comp.classList.add('selected');
+      updateUIState();
+    }
+    
+    function updateUIState() {
+        if(selectedComp) {
+            sidebar.classList.add('has-selection');
+            layerProps.style.display = 'flex';
+            const isLocked = selectedComp.classList.contains('locked');
+            if(isLocked) { btnLock.classList.add('active-state'); btnLock.innerHTML = '🔒'; } else { btnLock.classList.remove('active-state'); btnLock.innerHTML = '🔓'; }
+            if(selectedComp.dataset.type === 'text') {
+                textProps.style.display = 'flex';
+                const content = selectedComp.querySelector('.comp-content');
+                const compStyle = window.getComputedStyle(content);
+                fontSizeInput.value = parseInt(compStyle.fontSize);
+            } else { textProps.style.display = 'none'; }
+        } else {
+            sidebar.classList.remove('has-selection');
+            textProps.style.display = 'none';
+            layerProps.style.display = 'none';
+        }
+    }
+
+    window.toggleLock = () => {
+        if(!selectedComp) return;
+        saveState();
+        selectedComp.classList.toggle('locked');
+        if(selectedComp.dataset.type === 'text') {
+            const content = selectedComp.querySelector('.comp-content');
+            if(selectedComp.classList.contains('locked')) content.removeAttribute('contenteditable'); else content.setAttribute('contenteditable', 'true');
+        }
+        updateUIState();
+    };
+
+    window.applyFontSize = (val) => { if(selectedComp && selectedComp.dataset.type === 'text' && !selectedComp.classList.contains('locked')) { saveState(); selectedComp.querySelector('.comp-content').style.fontSize = val + 'px'; } }
+    window.adjFontSize = (delta) => { if(selectedComp && selectedComp.classList.contains('locked')) return; let current = parseInt(fontSizeInput.value) || 24; current += delta; if(current < 8) current = 8; fontSizeInput.value = current; applyFontSize(current); }
+    window.toggleBold = () => { if(selectedComp && selectedComp.dataset.type === 'text' && !selectedComp.classList.contains('locked')) { saveState(); const content = selectedComp.querySelector('.comp-content'); content.style.fontWeight = (content.style.fontWeight == 'bold' || content.style.fontWeight >= 700) ? '400' : '800'; } }
+    window.toggleItalic = () => { if(selectedComp && selectedComp.dataset.type === 'text' && !selectedComp.classList.contains('locked')) { saveState(); const content = selectedComp.querySelector('.comp-content'); content.style.fontStyle = (content.style.fontStyle === 'italic') ? 'normal' : 'italic'; } }
+    window.alignText = (align) => { if(selectedComp && selectedComp.dataset.type === 'text' && !selectedComp.classList.contains('locked')) { saveState(); selectedComp.querySelector('.comp-content').style.textAlign = align; } }
+    window.applyColor = (hex) => { if(selectedComp && selectedComp.dataset.type === 'text' && !selectedComp.classList.contains('locked')) { selectedComp.querySelector('.comp-content').style.color = hex; } }
+    window.changeLayer = (dir) => { if(selectedComp) { saveState(); let z = parseInt(window.getComputedStyle(selectedComp).zIndex) || 10; z += dir; selectedComp.style.zIndex = z; } }
+
+    function startDrag(e, comp) { if(comp.classList.contains('locked')) return; const startX = e.clientX, startY = e.clientY; const startLeft = comp.offsetLeft, startTop = comp.offsetTop; const scale = getScale(); const move = (ev) => { comp.style.left = (startLeft + (ev.clientX - startX) / scale) + 'px'; comp.style.top = (startTop + (ev.clientY - startY) / scale) + 'px'; }; const up = () => { window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up); }; window.addEventListener('mousemove', move); window.addEventListener('mouseup', up); }
+    function startResize(e, comp) { if(comp.classList.contains('locked')) return; const startX = e.clientX, startY = e.clientY; const startW = comp.offsetWidth, startH = comp.offsetHeight; const scale = getScale(); const move = (ev) => { comp.style.width = Math.max(50, startW + (ev.clientX - startX) / scale) + 'px'; comp.style.height = Math.max(30, startH + (ev.clientY - startY) / scale) + 'px'; }; const up = () => { window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up); }; window.addEventListener('mousemove', move); window.addEventListener('mouseup', up); }
+
+    window.triggerInput = (id) => document.getElementById(id).click();
+    
+    // --- Multiple Image Import Logic ---
+    document.getElementById('inp-img').onchange = (e) => {
+      const files = Array.from(e.target.files);
+      if(!files.length) return;
+      saveState();
+      
+      const frame = getActiveFrame();
+      
+      // If a single media component is selected and only 1 file, replace it
+      if(selectedComp && selectedComp.dataset.type === 'media' && files.length === 1) {
+          const reader = new FileReader();
+          reader.onload = (event) => { replaceMediaBase64(selectedComp, event.target.result); };
+          reader.readAsDataURL(files[0]);
+      } else {
+          // Import multiple images
+          files.forEach((file, index) => {
+              const reader = new FileReader();
+              reader.onload = (event) => {
+                  // Check if there is a placeholder to use for the FIRST image only
+                  let target = null;
+                  if (index === 0) {
+                      const placeholder = frame.querySelector('.comp.placeholder');
+                      if (placeholder && !selectedComp) target = placeholder;
+                  }
+                  
+                  if (target) {
+                      replaceMediaBase64(target, event.target.result);
+                  } else {
+                      // Create new components staggered
+                      const offset = index * 30;
+                      createComp(frame, { 
+                          type:'ph', 
+                          x: 200 + offset, 
+                          y: 200 + offset, 
+                          w: 400, 
+                          h: 300 
+                      }, 0);
+                      const newComp = frame.lastElementChild;
+                      replaceMediaBase64(newComp, event.target.result);
+                      
+                      // Auto select the last one imported
+                      if(index === files.length - 1) selectComp(newComp);
+                  }
+              };
+              reader.readAsDataURL(file);
+          });
+      }
+      e.target.value = '';
+    };
+
+    function replaceMediaBase64(comp, base64) {
+      comp.classList.remove('placeholder');
+      const content = comp.querySelector('.comp-content');
+      content.innerHTML = '';
+      const img = document.createElement('img');
+      img.src = base64; 
+      content.appendChild(img);
+    }
+
+    document.getElementById('inp-model').onchange = (e) => {
+      const file = e.target.files[0];
+      if(!file) return;
+      
+      // Show loading state
+      const frame = getActiveFrame();
+      let target = selectedComp;
+      
+      // If no suitable target, create a new one
+      if(!target || target.dataset.type !== 'media') {
+        const placeholder = frame.querySelector('.comp.placeholder');
+        if (placeholder) { target = placeholder; } 
+        else { createComp(frame, { type:'ph', x:400, y:200, w:600, h:500 }, 0); target = frame.lastElementChild; }
+      }
+      
+      // Add loading spinner
+      const loader = document.createElement('div');
+      loader.className = 'loader-overlay';
+      loader.innerHTML = '<div class="spinner"></div><div>Loading Model...</div>';
+      target.appendChild(loader);
+      
+      saveState();
+      
+      // Use URL.createObjectURL for performance with large files (40MB+)
+      const blobUrl = URL.createObjectURL(file);
+      const ext = file.name.split('.').pop().toLowerCase();
+      
+      // Also read as DataURL in background for saving capability
+      // Note: This might still freeze briefly for very large files on save, but initial load is fast
+      const reader = new FileReader();
+      reader.onload = (event) => {
+          const base64 = event.target.result;
+          target.classList.remove('placeholder');
+          target.dataset.type = 'model';
+          const content = target.querySelector('.comp-content');
+          content.innerHTML = '';
+          
+          // Store both for different use cases
+          content.dataset.modelData = base64; 
+          content.dataset.modelExt = ext;
+          
+          init3D(content, base64, ext);
+          
+          // Remove loader
+          if(loader.parentNode) loader.parentNode.removeChild(loader);
+      };
+      
+      // Start reading
+      reader.readAsDataURL(file);
+      e.target.value = '';
+    };
+
+    function restoreModels() {
+      document.querySelectorAll('[data-model-data]').forEach(el => {
+        init3D(el, el.dataset.modelData, el.dataset.modelExt);
+      });
+    }
+
+    window.spawnText = () => {
+      saveState();
+      const frame = getActiveFrame();
+      createComp(frame, { type:'text', t:'New Text', x:200, y:200, w:400, h:60, s:32 }, 0);
+    };
+
+    window.confirmDelete = () => {
+        if(selectedComp) { 
+            if(selectedComp.classList.contains('locked')) { alert('Element is locked!'); return; }
+            if(confirm("Confirm delete?")) { saveState(); selectedComp.remove(); selectedComp = null; updateUIState(); } 
+        }
+    };
+    
+    window.addEventListener('keydown', (e) => {
+      if((e.ctrlKey || e.metaKey) && e.key === 'z') { e.preventDefault(); undo(); }
+      if((e.key === 'Delete' || e.key === 'Backspace') && selectedComp) {
+        if(document.activeElement.isContentEditable) return;
+        if(selectedComp.classList.contains('locked')) return;
+        saveState();
+        selectedComp.remove(); selectedComp = null; updateUIState();
+      }
+    });
+
+    window.saveProject = () => {
+      const clone = document.documentElement.cloneNode(true);
+      clone.querySelectorAll('.selected').forEach(el => el.classList.remove('selected'));
+      clone.querySelectorAll('.active-tool').forEach(el => el.classList.remove('active-tool'));
+      // Remove loaders if any
+      clone.querySelectorAll('.loader-overlay').forEach(el => el.remove());
+      
+      const sb = clone.querySelector('.sidebar');
+      if(sb) sb.classList.remove('has-selection');
+      const htmlContent = "<!DOCTYPE html>" + clone.outerHTML;
+      const blob = new Blob([htmlContent], {type: 'text/html'});
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'AIGC_Racing_Shoe_Exploration.html';
+      a.click();
+    };
+
+    function getActiveFrame() {
+      const idx = Math.round(scroller.scrollTop / window.innerHeight);
+      return document.querySelectorAll('.slide-frame')[idx] || document.querySelector('.slide-frame');
+    }
+
+    function getScale() { return Math.min((window.innerWidth * 0.96) / 1600, (window.innerHeight * 0.96) / 900); }
+    function fitSlides() { document.documentElement.style.setProperty('--scale', getScale()); }
+
+    function setupObserver() {
+      const obs = new IntersectionObserver((entries) => {
+        entries.forEach(e => {
+          if(e.isIntersecting) e.target.classList.add('active');
+          else e.target.classList.remove('active');
+        });
+      }, { threshold: 0.5 });
+      document.querySelectorAll('section').forEach(s => obs.observe(s));
+    }
+
+    function init3D(container, dataUrl, ext) {
+      // Removed the 50MB limit check here
+      try {
+          const w = container.clientWidth;
+          const h = container.clientHeight;
+          const scene = new THREE.Scene();
+          const camera = new THREE.PerspectiveCamera(45, w/h, 0.1, 1000);
+          camera.position.z = 5;
+          const renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true });
+          renderer.setSize(w, h);
+          container.appendChild(renderer.domElement);
+          const controls = new OrbitControls(camera, renderer.domElement);
+          controls.autoRotate = true;
+          scene.add(new THREE.AmbientLight(0xffffff, 1.2));
+          const dl = new THREE.DirectionalLight(0xffffff, 1.5);
+          dl.position.set(5,10,7);
+          scene.add(dl);
+          const mat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.4 });
+          const onLoad = (obj) => {
+            obj.traverse(c => { if(c.isMesh) c.material = mat; });
+            const box = new THREE.Box3().setFromObject(obj);
+            const center = box.getCenter(new THREE.Vector3());
+            const size = box.getSize(new THREE.Vector3());
+            const max = Math.max(size.x, size.y, size.z);
+            obj.scale.setScalar(3.5/max);
+            obj.position.sub(center.multiplyScalar(3.5/max));
+            scene.add(obj);
+          };
+          if(ext === 'obj') new OBJLoader().load(dataUrl, onLoad);
+          else new GLTFLoader().load(dataUrl, (g) => onLoad(g.scene));
+          function anim() {
+            requestAnimationFrame(anim);
+            controls.update();
+            renderer.render(scene, camera);
+          }
+          anim();
+      } catch(e) { console.error("3D Load Error", e); }
+    }
+
+    function initNetworkBackground() {
+      const canvas = document.getElementById('bg-canvas');
+      const renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias:true });
+      renderer.setSize(window.innerWidth, window.innerHeight);
+      const scene = new THREE.Scene();
+      const camera = new THREE.PerspectiveCamera(75, window.innerWidth/window.innerHeight, 1, 1000);
+      camera.position.z = 100;
+      const count = 100;
+      const pos = new Float32Array(count*3);
+      const vel = [];
+      for(let i=0; i<count; i++) {
+        pos[i*3] = (Math.random()-0.5)*300;
+        pos[i*3+1] = (Math.random()-0.5)*200;
+        pos[i*3+2] = (Math.random()-0.5)*100;
+        vel.push({x:(Math.random()-0.5)*0.15, y:(Math.random()-0.5)*0.15});
+      }
+      const parts = new THREE.BufferGeometry();
+      parts.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+      const pMat = new THREE.PointsMaterial({ color: 0xFF4D00, size: 2, transparent:true, opacity:0.4 });
+      const pSys = new THREE.Points(parts, pMat);
+      scene.add(pSys);
+      const lMat = new THREE.LineBasicMaterial({ color: 0x999999, transparent: true, opacity: 0.1 });
+      const lGeo = new THREE.BufferGeometry();
+      const lines = new THREE.LineSegments(lGeo, lMat);
+      scene.add(lines);
+      function animate() {
+        requestAnimationFrame(animate);
+        const pPos = pSys.geometry.attributes.position.array;
+        for(let i=0; i<count; i++) {
+          pPos[i*3] += vel[i].x; pPos[i*3+1] += vel[i].y;
+          if(Math.abs(pPos[i*3])>160) vel[i].x *= -1;
+          if(Math.abs(pPos[i*3+1])>100) vel[i].y *= -1;
+        }
+        pSys.geometry.attributes.position.needsUpdate = true;
+        const lPos = [];
+        for(let i=0; i<count; i++) {
+          for(let j=i+1; j<count; j++) {
+            const dx = pPos[i*3]-pPos[j*3];
+            const dy = pPos[i*3+1]-pPos[j*3+1];
+            if(dx*dx+dy*dy < 1500) {
+              lPos.push(pPos[i*3], pPos[i*3+1], pPos[i*3+2], pPos[j*3], pPos[j*3+1], pPos[j*3+2]);
+            }
+          }
+        }
+        lGeo.setAttribute('position', new THREE.Float32BufferAttribute(lPos, 3));
+        renderer.render(scene, camera);
+      }
+      animate();
+      window.addEventListener('resize', () => {
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        camera.aspect = window.innerWidth/window.innerHeight;
+        camera.updateProjectionMatrix();
+        fitSlides();
+      });
+    }
+
+    init();
+  </script>
+</body>
+</html>
